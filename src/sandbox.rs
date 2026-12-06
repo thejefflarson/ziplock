@@ -339,7 +339,12 @@ pub fn generate_profile(
     ;; Homebrew prefixes: user-owned, required for `brew install/upgrade/uninstall`.
     ;; /opt/homebrew = Apple Silicon; /usr/local = Intel.
     (subpath "/opt/homebrew")
-    (subpath "/usr/local"))
+    (subpath "/usr/local")
+    ;; Embedded/hardware dev: USB/BT serial endpoints (esptool, avrdude, probe-rs,
+    ;; Arduino, pyserial) and mounted UF2 bootloader volumes — RP2040/micro:bit/
+    ;; CircuitPython flash by copying firmware onto the mount under /Volumes.
+    (regex #"^/dev/(cu|tty)\.")
+    (subpath "/Volumes"))
 ;; Block writes/clones/links into the sensitive ~/Library subtree.
 (deny file-write* file-clone file-link
     (subpath "{home_str}/Library"))
@@ -1492,6 +1497,34 @@ mod tests {
         assert!(
             write_block_tail.contains(r#"(subpath "/usr/local")"#),
             "file-write* block must include /usr/local for Intel brew install"
+        );
+    }
+
+    #[test]
+    fn profile_allows_embedded_serial_and_volume_writes() {
+        // Embedded flashing needs write access to USB/BT serial device nodes and to
+        // mounted UF2 bootloader volumes; both live in the main write allowlist, before
+        // the ~/Library deny (which doesn't cover /dev or /Volumes anyway).
+        let profile = generate_profile(
+            Path::new("/tmp/proj"),
+            Path::new("/Users/test"),
+            &[],
+            false,
+            None,
+            &[],
+        )
+        .unwrap();
+        let write_block = profile
+            .find("(allow file-write* file-clone file-link")
+            .expect("profile must contain a file-write* allow block");
+        let write_block_tail = &profile[write_block..];
+        assert!(
+            write_block_tail.contains(r#"(regex #"^/dev/(cu|tty)\.")"#),
+            "file-write* block must grant USB/BT serial devices for embedded flashing"
+        );
+        assert!(
+            write_block_tail.contains(r#"(subpath "/Volumes")"#),
+            "file-write* block must grant /Volumes for UF2 mass-storage flashing"
         );
     }
 
